@@ -3,6 +3,7 @@
 import type pg from "pg";
 import type { Memory } from "../runtime/memory/index.js";
 import type { Trace } from "../runtime/trace.js";
+import { traceAgent } from "../runtime/tracing.js";
 import { MAX_RETRIES, type RefundState, type World } from "../runtime/world/index.js";
 import { escalate } from "./escalation.js";
 import { execute, executePayoutBatch } from "./executor.js";
@@ -61,7 +62,11 @@ export async function executeUntilSettled(entityId: string, ticketMessage: strin
   return world.store.entity(entityId)!.state;
 }
 
-export async function runDumen(ticket: Ticket, deps: DumenDeps): Promise<DumenResult> {
+export function runDumen(ticket: Ticket, deps: DumenDeps): Promise<DumenResult> {
+  return traceAgent("dumen", { runId: deps.trace.runId, ticketId: ticket.ticket_id, kind: "refund" }, (r) => r.state, () => handleTicket(ticket, deps));
+}
+
+async function handleTicket(ticket: Ticket, deps: DumenDeps): Promise<DumenResult> {
   const { world, memory, trace } = deps;
   const verifierDeps: VerifierDeps = { world, memory, trace, ...deps.verifier };
 

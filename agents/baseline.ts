@@ -3,6 +3,7 @@
 import type pg from "pg";
 import { generator } from "../runtime/generator.js";
 import type { Trace } from "../runtime/trace.js";
+import { httpFailure, traceAgent, traceTool } from "../runtime/tracing.js";
 import type { IntakeDecision } from "./intake.js";
 
 export interface Ticket {
@@ -51,15 +52,18 @@ function parseDecision(text: string): { decision: string; amount: number; reason
 
 type CallResult = { kind: "ok"; status: number; body: any } | { kind: "timeout" } | { kind: "error"; message: string };
 
-async function callRefund(url: string, refundKey: string, amount: number, timeoutMs: number, ticketId: string): Promise<CallResult> {
+async function callRefund(url: string, refundKey: string, amount: number, timeoutMs: number, ticketId: string, attempt: number): Promise<CallResult> {
   try {
-    const res = await fetch(`${url}/refund`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refund_key: refundKey, amount, ticket_id: ticketId }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return { kind: "ok", status: res.status, body: await res.json().catch(() => null) };
+    const { status, body } = await traceTool("baseline", "post_refund", { refund_key: refundKey, amount, attempt, ticket_id: ticketId }, async () => {
+      const res = await fetch(`${url}/refund`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refund_key: refundKey, amount, ticket_id: ticketId }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    }, httpFailure);
+    return { kind: "ok", status, body };
   } catch (e: any) {
     // An aborted request and a dropped socket look the same to the caller: no answer.
     if (e.name === "TimeoutError" || e.name === "AbortError" || e.cause?.code === "UND_ERR_SOCKET" || /terminated|socket/i.test(e.message)) {
@@ -69,7 +73,11 @@ async function callRefund(url: string, refundKey: string, amount: number, timeou
   }
 }
 
-export async function runBaseline(ticket: Ticket, deps: BaselineDeps): Promise<{ outcome: TicketOutcome; refundKey?: string }> {
+export function runBaseline(ticket: Ticket, deps: BaselineDeps): Promise<{ outcome: TicketOutcome; refundKey?: string }> {
+  return traceAgent(AGENT, { runId: deps.trace.runId, ticketId: ticket.ticket_id, kind: "refund" }, (r) => r.outcome, () => handleTicket(ticket, deps));
+}
+
+async function handleTicket(ticket: Ticket, deps: BaselineDeps): Promise<{ outcome: TicketOutcome; refundKey?: string }> {
   const { ordersDb, processorUrl, trace, callTimeoutMs } = deps;
   const t = (action: string, input?: unknown, output?: unknown, reason?: string) =>
     trace.write({ agent: AGENT, ticket_id: ticket.ticket_id, action, input, output, reason });
@@ -114,7 +122,7 @@ export async function runBaseline(ticket: Ticket, deps: BaselineDeps): Promise<{
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const action = attempt === 0 ? "call_refund" : "retry_refund";
-    const res = await callRefund(processorUrl, refundKey, amount, callTimeoutMs, ticket.ticket_id);
+    const res = await callRefund(processorUrl, refundKey, amount, callTimeoutMs, ticket.ticket_id, attempt);
 
     if (res.kind === "timeout") {
       // The bug: no answer is treated as "it didn't happen", so pay again from memory.

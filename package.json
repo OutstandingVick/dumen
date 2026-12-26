@@ -12,6 +12,7 @@
     "freshness:check": "tsx scripts/freshness-check.ts",
     "processor": "tsx processor/server.ts",
     "chaos": "tsx scripts/chaos.ts",
+    "chaos:trace": "tsx --import ./instrument.mjs scripts/chaos.ts",
     "world:check": "tsx scripts/world-check.ts",
     "memory:check": "tsx scripts/memory-check.ts",
     "agents:check": "tsx scripts/agents-check.ts",
@@ -25,6 +26,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@sentry/node": "^11.29.0",
     "dotenv": "^18.0.9",
     "openai": "^7.43.0",
     "pg": "^8.23.1"

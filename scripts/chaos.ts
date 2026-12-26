@@ -22,6 +22,7 @@ import type { IntakeDecision, Ticket } from "../agents/intake.js";
 import { warmUp } from "../runtime/generator.js";
 import { openMemory, PROMOTION_POLICY } from "../runtime/memory/index.js";
 import { Trace } from "../runtime/trace.js";
+import { tracingEnabled } from "../runtime/tracing.js";
 import { openWorld } from "../runtime/world/index.js";
 import { getAllPayoutTruth, getAllRefundTruth } from "../runtime/zetaris.js";
 
@@ -248,7 +249,9 @@ try {
     const pendingSummaries = takePendingSummaries();
     if (pendingSummaries.length) {
       writeFileSync(join(runDir, "pending-summaries.json"), JSON.stringify(pendingSummaries, null, 2) + "\n");
-      spawn("npx", ["tsx", "scripts/summaries.ts", "--run", runId], { cwd: ROOT, detached: true, stdio: "ignore" }).unref();
+      // Traced runs trace the summaries too.
+      const traceFlags = tracingEnabled() ? ["--import", "./instrument.mjs"] : [];
+      spawn("npx", ["tsx", ...traceFlags, "scripts/summaries.ts", "--run", runId], { cwd: ROOT, detached: true, stdio: "ignore" }).unref();
       log(`  escalation summaries: ${pendingSummaries.length} being written by Nemotron in the background`);
     }
 

@@ -7,6 +7,7 @@
 //      only the ones verified not paid are re-sent, as a smaller batch with the same keys.
 //      The whole batch is never re-sent.
 import { MAX_RETRIES } from "../runtime/world/index.js";
+import { traceAgent } from "../runtime/tracing.js";
 import type { DumenDeps } from "./dumen.js";
 import { escalate } from "./escalation.js";
 import { executePayoutBatch } from "./executor.js";
@@ -28,7 +29,18 @@ export interface PayoutResult {
   executions: number;
 }
 
-export async function runPayoutBatch(batchId: string, payouts: ScheduledPayout[], deps: DumenDeps): Promise<PayoutResult[]> {
+// A batch has no single final state, so its outcome counts them: "CONFIRMED 2, ESCALATED 1".
+const batchOutcome = (results: PayoutResult[]) => {
+  const n: Record<string, number> = {};
+  for (const r of results) n[r.state] = (n[r.state] ?? 0) + 1;
+  return Object.entries(n).map(([state, count]) => `${state} ${count}`).join(", ");
+};
+
+export function runPayoutBatch(batchId: string, payouts: ScheduledPayout[], deps: DumenDeps): Promise<PayoutResult[]> {
+  return traceAgent("dumen", { runId: deps.trace.runId, ticketId: batchId, kind: "payout_batch" }, batchOutcome, () => handleBatch(batchId, payouts, deps));
+}
+
+async function handleBatch(batchId: string, payouts: ScheduledPayout[], deps: DumenDeps): Promise<PayoutResult[]> {
   const { world, memory, trace } = deps;
   const verifierDeps: VerifierDeps = { world, memory, trace, ...deps.verifier };
   const execDeps = { world, trace, ordersDb: deps.ordersDb, processorUrl: deps.processorUrl, callTimeoutMs: deps.callTimeoutMs };

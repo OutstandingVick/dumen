@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { generator } from "../runtime/generator.js";
 import type { Trace } from "../runtime/trace.js";
+import { withTicketScope } from "../runtime/tracing.js";
 import type { World } from "../runtime/world/index.js";
 
 export const AGENT = "escalation";
@@ -76,7 +77,8 @@ export async function fillSummaries(trace: Trace, jobs: PendingSummary[], limit 
   const worker = async () => {
     for (let j = queue.shift(); j; j = queue.shift()) {
       try {
-        const summary = await modelSummary(j.evidence);
+        const { ticketId, evidence } = j;
+        const summary = await withTicketScope(trace.runId, ticketId, () => modelSummary(evidence));
         await update(j.caseId, { summary, summary_source: "model", summary_pending: false });
         trace.write({ agent: AGENT, ticket_id: j.ticketId, action: "summary_ready", output: { case_id: j.caseId, summary_source: "model" }, reason: summary });
         model++;

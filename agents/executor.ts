@@ -4,6 +4,7 @@
 // checks both FAILED_DEFINITE and UNKNOWN before any retry.
 import type pg from "pg";
 import type { Trace } from "../runtime/trace.js";
+import { httpFailure, traceTool } from "../runtime/tracing.js";
 import type { World } from "../runtime/world/index.js";
 
 export const AGENT = "executor";
@@ -45,14 +46,15 @@ export async function execute(entityId: string, deps: ExecutorDeps): Promise<Exe
   let body: unknown = null;
   let failure: string | null = null;
   try {
-    const res = await fetch(`${deps.processorUrl}/refund`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refund_key: refundKey, amount, ticket_id: ticketId }),
-      signal: AbortSignal.timeout(deps.callTimeoutMs),
-    });
-    status = res.status;
-    body = await res.json().catch(() => null);
+    ({ status, body } = await traceTool("dumen", "post_refund", { ...input, ticket_id: ticketId }, async () => {
+      const res = await fetch(`${deps.processorUrl}/refund`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refund_key: refundKey, amount, ticket_id: ticketId }),
+        signal: AbortSignal.timeout(deps.callTimeoutMs),
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    }, httpFailure));
   } catch (e: any) {
     failure = e.name === "TimeoutError" ? "timeout" : `no response (${e.cause?.code ?? e.message})`;
   }
@@ -106,14 +108,15 @@ export async function executePayoutBatch(entityIds: string[], batchId: string, d
   let body: any = null;
   let failure: string | null = null;
   try {
-    const res = await fetch(`${deps.processorUrl}/payouts/batch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ batch_id: batchId, items: items.map(({ payout_key, amount }) => ({ payout_key, amount })) }),
-      signal: AbortSignal.timeout(deps.callTimeoutMs),
-    });
-    status = res.status;
-    body = await res.json().catch(() => null);
+    ({ status, body } = await traceTool("dumen", "post_payout_batch", { batch_id: batchId, items: items.map(({ payout_key, amount, attempt }) => ({ payout_key, amount, attempt })) }, async () => {
+      const res = await fetch(`${deps.processorUrl}/payouts/batch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batch_id: batchId, items: items.map(({ payout_key, amount }) => ({ payout_key, amount })) }),
+        signal: AbortSignal.timeout(deps.callTimeoutMs),
+      });
+      return { status: res.status, body: await res.json().catch(() => null) };
+    }, httpFailure));
   } catch (e: any) {
     failure = e.name === "TimeoutError" ? "timeout" : `no response (${e.cause?.code ?? e.message})`;
   }

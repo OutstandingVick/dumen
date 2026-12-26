@@ -5,7 +5,14 @@ import type { Memory } from "../runtime/memory/index.js";
 import { waitWindowFrom } from "../runtime/memory/index.js";
 import type { Trace } from "../runtime/trace.js";
 import type { TruthEvidence, World } from "../runtime/world/index.js";
-import { getOrderRefundTruth, getPayoutTruth, getRefundTruth, type PayoutTruth, type RefundTruth } from "../runtime/zetaris.js";
+import { traceTool } from "../runtime/tracing.js";
+import * as zetaris from "../runtime/zetaris.js";
+import type { PayoutTruth, RefundTruth } from "../runtime/zetaris.js";
+
+// The Verifier's three lookups, each traced as a tool call.
+const getRefundTruth = (refundKey: string) => traceTool("dumen", "getRefundTruth", { refund_key: refundKey }, () => zetaris.getRefundTruth(refundKey));
+const getOrderRefundTruth = (orderId: string) => traceTool("dumen", "getOrderRefundTruth", { order_id: orderId }, () => zetaris.getOrderRefundTruth(orderId));
+const getPayoutTruth = (payoutKey: string) => traceTool("dumen", "getPayoutTruth", { payout_key: payoutKey }, () => zetaris.getPayoutTruth(payoutKey));
 
 // Payouts above this always wait for a person, whatever the evidence says.
 export const PAYOUT_APPROVAL_THRESHOLD = 2500;
