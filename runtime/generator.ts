@@ -2,6 +2,7 @@
 // Signature matches the Meterless Agent Engines README exactly:
 //   generator(prompt, attachments, systemPrompt, onStream, abortSignal) → { text }
 // Point it at a different OpenAI-compatible provider by changing .env, nothing else.
+import { randomUUID } from "node:crypto";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,10 @@ function withAttachments(prompt: string, attachments?: Attachment[] | null): str
 // 10–14s). The dashboard's request worker uses it so one request returns while you watch.
 const thinking = () => (process.env.NIGHTSHIFT_NO_THINKING === "true" ? { chat_template_kwargs: { enable_thinking: false } } : {});
 
+// NIGHTSHIFT_FRESH=true: Nightshift replays saved answers for repeated (or very similar) prompts.
+// A unique line in every prompt makes each call reach the model, for real timings and token counts.
+const freshMarker = () => (process.env.NIGHTSHIFT_FRESH === "true" ? `Request id (ignore): ${randomUUID()}\n\n` : "");
+
 export const generator: Generator = async (prompt, attachments, systemPrompt, onStream, abortSignal) => {
   const fullPrompt = withAttachments(prompt, attachments);
   if (process.env.SAMPLE_MODE === "true") {
@@ -76,7 +81,7 @@ export const generator: Generator = async (prompt, attachments, systemPrompt, on
   const signal = abortSignal ? AbortSignal.any([abortSignal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
   const messages = [
     ...(systemPrompt ? [{ role: "system" as const, content: systemPrompt }] : []),
-    { role: "user" as const, content: fullPrompt },
+    { role: "user" as const, content: freshMarker() + fullPrompt },
   ];
 
   if (onStream) {
