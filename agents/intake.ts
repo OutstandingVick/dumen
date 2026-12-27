@@ -64,10 +64,10 @@ export function intakePrompt(ticket: Ticket, order: { amount: number; currency: 
 
 // The model's refund decision for one ticket, with no world side effects, so a comparison can
 // ask for every ticket up front (in parallel) and hand the same decisions to both agents.
-export async function decideIntake(ticket: Ticket, order: { amount: number; currency: string }, memories: unknown[] = [], abortSignal?: AbortSignal): Promise<{ decision: IntakeDecision | null; raw: string }> {
+export async function decideIntake(ticket: Ticket, order: { amount: number; currency: string }, memories: unknown[] = []): Promise<{ decision: IntakeDecision | null; raw: string }> {
   const attachments = memories.length ? [{ name: "RELEVANT MEMORIES", content: JSON.stringify(memories) }] : null;
   try {
-    const raw = (await generator(intakePrompt(ticket, order), attachments, SYSTEM_PROMPT, null, abortSignal)).text;
+    const raw = (await generator(intakePrompt(ticket, order), attachments, SYSTEM_PROMPT)).text;
     return { decision: parseDecision(raw), raw };
   } catch (e: any) {
     return { decision: null, raw: `generator error: ${e.message}` };
@@ -79,25 +79,23 @@ export async function runIntake(ticket: Ticket, entityId: string, deps: IntakeDe
   const actor = { agentId: AGENT, taskId: ticket.ticket_id };
   await world.ingest.transition(entityId, "INTAKE_REVIEW", actor, { provenance: { source: "ticket", rows: [ticket] } });
 
-  // 1. The model's opinion and the system of record's facts, asked at the same time. Facts
-  //    about money come from refund_truth, never from the model, so when the Verifier alone
-  //    settles the ticket (already paid, conflict, unreachable, over-ask) nobody waits for it.
+  // 1. Get the model's question ready, but don't ask it yet. Facts about money come from
+  //    refund_truth, never from the model, so when the Verifier alone settles the ticket
+  //    (already paid, conflict, unreachable, over-ask) the model is never called.
   let decision: IntakeDecision | null = deps.cached ?? null;
   let raw = "";
-  let pending: Promise<{ decision: IntakeDecision | null; raw: string }> | null = null;
-  const modelCall = new AbortController();
+  let askModel: (() => Promise<{ decision: IntakeDecision | null; raw: string }>) | null = null;
   if (!decision) {
     // Only intake lessons: processor-timing lessons belong to the Verifier and mislead the model.
     const mem = deps.memory.retrieval.retrieve({ text: ticket.message, tags: ["intake"], entities: [ticket.order_id], agentId: AGENT, strategy: "minimal", namespacePrefix: "refund-ops/intake" });
-    pending = decideIntake(ticket, deps.order, mem.memories.map((m) => m.content), modelCall.signal);
+    askModel = () => decideIntake(ticket, deps.order, mem.memories.map((m) => m.content));
   }
   const modelDecision = async () => {
-    if (pending) ({ decision, raw } = await pending);
+    if (askModel) ({ decision, raw } = await askModel());
     trace.write({ agent: AGENT, ticket_id: ticket.ticket_id, action: "decide", input: { cached: !!deps.cached }, output: decision ?? { raw: raw.slice(0, 500) }, reason: decision?.reason ?? "no usable model decision" });
   };
   const skipModel = (why: string) => {
-    modelCall.abort(); // nobody will read the answer; decideIntake turns the abort into "no decision"
-    if (pending) trace.write({ agent: AGENT, ticket_id: ticket.ticket_id, action: "decide", input: { cached: false }, output: { skipped: true }, reason: `not needed: ${why}` });
+    if (askModel) trace.write({ agent: AGENT, ticket_id: ticket.ticket_id, action: "decide", input: { cached: false }, output: { skipped: true }, reason: `not needed: ${why}` });
     else trace.write({ agent: AGENT, ticket_id: ticket.ticket_id, action: "decide", input: { cached: true }, output: decision, reason: decision?.reason ?? "no usable model decision" });
   };
 
